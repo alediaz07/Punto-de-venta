@@ -7,13 +7,14 @@ export const page = String.raw`<!doctype html><html lang="es"><meta charset="utf
 <main><div id="message" role="status"></div><section id="login"><h1>Ingresar al punto de venta</h1><form id="loginForm"><label for="pin">PIN de acceso</label><input id="pin" required type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"><button class="primary">Ingresar</button></form></section>
 <div id="work" hidden><div class="row"><strong id="role"></strong><button id="cash"></button><button id="refresh">Actualizar</button></div>
 <div class="layout"><section><h2>Catálogo</h2><div id="tabs" class="row"></div><div id="products"></div></section>
-<aside><h2>Comanda</h2><div class="row"><select id="channel" aria-label="Canal"><option>Mesa</option><option>Ventana</option><option>Exprés</option></select><input id="table" placeholder="Número de mesa" aria-label="Número de mesa"></div><ul id="cart"></ul><p id="total"></p><button id="save" class="primary">Guardar e imprimir</button></aside></div>
+<aside><h2>Comanda</h2><div class="row"><select id="channel" aria-label="Canal"><option>Mesa</option><option>Ventana</option><option>Exprés</option></select><input id="table" placeholder="Número de mesa" aria-label="Número de mesa"></div><ul id="cart"></ul><p id="total"></p><button id="save" class="primary">Guardar comanda</button></aside></div>
 <section style="margin-top:16px"><h2>Comandas del turno</h2><div id="orders"></div></section></div></main><pre id="ticket"></pre>
 <script>
 const el = id => document.getElementById(id);
 const crc = x => '₡'+Number(x).toLocaleString('es-CR');
 let state={}, category='', cart=[], saving=false, draftId=crypto.randomUUID();
 let pendingOrder;
+const printingEnabled = false;
 const error = message => { el('message').textContent=message || ''; };
 async function api(action, data={}) {
   const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data})});
@@ -37,7 +38,7 @@ function showCart(){
   el('table').hidden=el('channel').value!=='Mesa';
   el('cart').querySelectorAll('button').forEach(b=>b.disabled=Boolean(pendingOrder));
   el('save').disabled=!cart.length||!state.cash||saving;
-  el('save').textContent=saving?'Guardando…':pendingOrder?'Reintentar comanda':'Guardar e imprimir';
+  el('save').textContent=saving?'Guardando…':pendingOrder?'Reintentar comanda':printingEnabled?'Guardar e imprimir':'Guardar comanda';
 }
 function print(order, copy=false){
   el('ticket').textContent=['POLLOS KAREN',copy?'COPIA DE COMANDA':'COMANDA DE COCINA',order.id,order.channel+' '+order.table,...order.items.map(p=>p.name)].join('\n');
@@ -59,7 +60,8 @@ function render(){
   }));
   el('orders').replaceChildren(...state.orders.map(o=>{
     const div=document.createElement('div');div.className='row';
-    div.append(o.channel+' '+o.table+' · '+crc(o.total)+' · '+(o.paid?'Pagada':'Pendiente'),button('Reimprimir',()=>print(o,true)));
+    div.append(o.channel+' '+o.table+' · '+crc(o.total)+' · '+(o.paid?'Pagada':'Pendiente'));
+    if(printingEnabled)div.append(button('Reimprimir',()=>print(o,true)));
     if(!o.paid)div.append(button('Cobrar',async()=>{const selection=prompt('Forma de pago: 1 Efectivo, 2 SINPE, 3 Tarjeta');if(selection===null)return;const method=['Efectivo','SINPE','Tarjeta'][Number(selection)-1];if(!method)throw Error('Seleccioná un método válido.');const tender=method==='Efectivo'?prompt('Monto recibido',o.total):o.total;if(tender===null)return;const result=await api('pay',{id:o.id,method,tender:Number(tender)});await refresh();if(result.change)error('Vuelto: '+crc(result.change));}));
     return div;
   }));
@@ -84,7 +86,8 @@ el('save').onclick=run(async()=>{
     cart=[];
     draftId=crypto.randomUUID();
     await refresh();
-    print(result.order);
+    if(printingEnabled)print(result.order);
+    else error('Comanda guardada.');
   } catch (failure) {
     if(failure.confirmed)pendingOrder=undefined;
     throw failure;
