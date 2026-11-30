@@ -15,6 +15,76 @@ const crc = x => '₡'+Number(x).toLocaleString('es-CR');
 let state={}, category='', cart=[], saving=false, draftId=crypto.randomUUID();
 let pendingOrder;
 const printingEnabled = false;
+const adminPanel=document.createElement('section');
+adminPanel.hidden=true;
+el('work').append(adminPanel);
+const adminModules={
+  product:['Catálogo',{productId:['Producto','products'],name:['Nombre'],price:['Precio CRC','number']}],
+  ingredient:['Inventario',{name:['Insumo'],unit:['Unidad'],minimum:['Stock mínimo','number']}],
+  adjustment:['Ajustes',{ingredientId:['Insumo','ingredient'],delta:['Entrada (+) o salida (−)','number'],reason:['Motivo']}],
+  recipe:['Recetas',{productId:['Producto','products'],ingredientId:['Insumo','ingredient'],quantity:['Cantidad por unidad vendida','number']}],
+  supplier:['Proveedores',{name:['Nombre'],contact:['Contacto opcional']}],
+  purchase:['Compras',{supplierId:['Proveedor','supplier'],ingredientId:['Insumo','ingredient'],quantity:['Cantidad','number'],amount:['Total CRC','number'],reference:['Referencia opcional']}],
+  expense:['Gastos',{name:['Descripción'],category:['Categoría'],amount:['Total CRC','number'],reference:['Referencia opcional']}],
+  report:['Reporte diario'],
+  audit:['Auditoría']
+};
+let adminTab='product';
+let adminDraft;
+async function renderAdmin(){
+  const snapshot=await api('admin.read');
+  const {products,records,stock,totals}=snapshot;
+  const [title,fields]=adminModules[adminTab];
+  const heading=document.createElement('h2');heading.textContent=title;
+  const nav=document.createElement('div');nav.className='row';
+  for(const [key,[label]] of Object.entries(adminModules)) nav.append(button(label,async()=>{adminTab=key;await renderAdmin();}));
+  const list=document.createElement('ul');
+  const show=text=>{const li=document.createElement('li');li.textContent=text;list.append(li);};
+  adminPanel.replaceChildren(heading,nav,list);
+  const resolve=id=>products.find(p=>p.id===id)?.name||records.find(r=>r.id===id)?.data.name||id;
+  if(adminTab==='report') {
+    show(totals.day+' · Costa Rica');
+    show('Cobros: '+crc(totals.paid)+' · Servicio: '+crc(totals.service)+' · Pagos: '+totals.payments);
+    show('Compras: '+crc(totals.purchases)+' · Gastos: '+crc(totals.expenses));
+  } else if(adminTab==='product') {
+    for(const product of products)show(product.name+' · '+crc(product.price));
+  } else {
+    for(const r of records.filter(r=>adminTab==='audit'||r.type===adminTab).slice(-50).reverse()) {
+      const values=Object.entries(r.data).map(([k,v])=>k.endsWith('Id')?resolve(v):typeof v==='number'&&k==='amount'?crc(v):v).join(' · ');
+      const balance=adminTab==='ingredient'?' · Existencia registrada: '+(stock[r.id]||0)+' '+r.data.unit:'';
+      show((adminTab==='audit'?r.at+' · '+(adminModules[r.type]?.[0]||r.type)+' · ':'')+values+balance);
+    }
+  }
+  if(!fields)return;
+  const form=document.createElement('form');
+  for(const [key,[label,type]] of Object.entries(fields)) {
+    const wrapper=document.createElement('label');wrapper.textContent=label+' ';
+    const input=document.createElement(type&&type!=='number'?'select':'input');
+    input.name=key; input.required=!label.endsWith('opcional');
+    if(input.tagName==='SELECT'){
+      const options=type==='products'?products:records.filter(r=>r.type===type).map(r=>({id:r.id,name:r.data.name}));
+      input.append(new Option('Seleccionar',''),...options.map(o=>new Option(o.name,o.id)));
+    } else if(type==='number'){input.type='number';input.step='any';}
+    else input.maxLength=120;
+    wrapper.append(input);form.append(wrapper);
+  }
+  const submit=document.createElement('button');submit.textContent='Guardar';submit.className='primary';form.append(submit);
+  form.onsubmit=run(async()=>{
+    if(submit.disabled)return;
+    const data=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,fields[k][1]==='number'?Number(v):v]));
+    const signature=JSON.stringify({kind:adminTab,data});
+    if(adminDraft?.signature!==signature)adminDraft={signature,id:crypto.randomUUID()};
+    submit.disabled=true;
+    try {
+      await api('admin.save',{id:adminDraft.id,kind:adminTab,data});
+      adminDraft=undefined;
+      await refresh();
+      await renderAdmin();
+      error('Registro guardado.');
+    } finally {submit.disabled=false;}
+  });
+  adminPanel.insertBefore(form,list);
+}
 const error = message => { el('message').textContent=message || ''; };
 async function api(action, data={}) {
   const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data})});
@@ -47,6 +117,16 @@ function print(order, copy=false){
 function render(){
   el('login').hidden=true; el('work').hidden=false; el('logout').hidden=false;
   el('role').textContent=state.role==='admin'?'Administración':'Colaborador';
+  if(state.role==='admin'&&!el('admin-toggle')){
+    const toggle=button('Módulos administrativos',async()=>{
+      if(!adminPanel.hidden){adminPanel.hidden=true;return;}
+      await renderAdmin();
+      adminPanel.hidden=false;
+      adminPanel.scrollIntoView({block:'start'});
+    });
+    toggle.id='admin-toggle';
+    el('refresh').after(toggle);
+  }
   el('cash').textContent=state.cash?'Cerrar caja':'Abrir caja';
   el('cash').onclick=run(async()=>{const amount=prompt(state.cash?'Efectivo contado en colones':'Fondo inicial en colones');if(amount===null)return;if(!/^\d+$/.test(amount))throw Error('Ingresá un monto entero.');const result=await api(state.cash?'close':'open',{amount:Number(amount)});await refresh();if(result.expected!==undefined)error('Efectivo esperado: '+crc(result.expected)+' · diferencia: '+crc(result.difference));});
   category ||= state.menu[0].category;
