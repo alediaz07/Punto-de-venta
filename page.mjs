@@ -13,21 +13,31 @@ export const page = String.raw`<!doctype html><html lang="es"><meta charset="utf
 const el = id => document.getElementById(id);
 const crc = x => '₡'+Number(x).toLocaleString('es-CR');
 let state={}, category='', cart=[], saving=false, draftId=crypto.randomUUID();
+let pendingOrder;
 const error = message => { el('message').textContent=message || ''; };
 async function api(action, data={}) {
   const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data})});
   const result=await r.json();
-  if(result.error) throw new Error(result.error);
+  if(result.error) {
+    const failure=new Error(result.error);
+    failure.confirmed=r.ok;
+    throw failure;
+  }
   return result;
 }
 const run = fn => async e => { e?.preventDefault(); error(); try { await fn(e); } catch(err) { error(err.message); } };
 function button(label, fn) {const b=document.createElement('button');b.textContent=label;b.onclick=run(fn);return b;}
 function showCart(){
+  el('channel').disabled=Boolean(pendingOrder);
+  el('table').disabled=Boolean(pendingOrder);
+  el('products').querySelectorAll('button').forEach(b=>b.disabled=Boolean(pendingOrder));
   el('cart').replaceChildren(...cart.map((p,i)=>{const li=document.createElement('li');li.append(p.name+' · '+crc(p.price)+' ',button('Quitar',()=>{cart.splice(i,1);showCart();}));return li;}));
   const base=cart.reduce((n,p)=>n+p.price,0);
   el('total').textContent='Total '+crc(base+(el('channel').value==='Mesa'?Math.round(base*.10):0))+(el('channel').value==='Mesa'?' · incluye 10%':'');
   el('table').hidden=el('channel').value!=='Mesa';
+  el('cart').querySelectorAll('button').forEach(b=>b.disabled=Boolean(pendingOrder));
   el('save').disabled=!cart.length||!state.cash||saving;
+  el('save').textContent=saving?'Guardando…':pendingOrder?'Reintentar comanda':'Guardar e imprimir';
 }
 function print(order, copy=false){
   el('ticket').textContent=['POLLOS KAREN',copy?'COPIA DE COMANDA':'COMANDA DE COCINA',order.id,order.channel+' '+order.table,...order.items.map(p=>p.name)].join('\n');
@@ -60,6 +70,28 @@ el('loginForm').onsubmit=run(async()=>{const pin=el('pin').value;el('pin').value
 el('channel').onchange=showCart;
 el('refresh').onclick=run(refresh);
 el('logout').onclick=run(async()=>{await api('logout');location.reload();});
-el('save').onclick=run(async()=>{if(saving)return;saving=true;showCart();try{const result=await api('order',{id:draftId,channel:el('channel').value,table:el('table').value.trim(),items:cart.map(({id,variant})=>({id,variant}))});cart=[];draftId=crypto.randomUUID();print(result.order);await refresh();}finally{saving=false;showCart();}});
+el('save').onclick=run(async()=>{
+  if(saving)return;
+  const table=el('table').value.trim();
+  const channel=el('channel').value;
+  if(!pendingOrder && channel==='Mesa' && !/^[\w -]{1,20}$/.test(table))throw Error('Ingresá una mesa válida.');
+  pendingOrder ||= {id:draftId,channel,table,items:cart.map(({id,variant})=>({id,variant}))};
+  saving=true;
+  showCart();
+  try {
+    const result=await api('order',pendingOrder);
+    pendingOrder=undefined;
+    cart=[];
+    draftId=crypto.randomUUID();
+    await refresh();
+    print(result.order);
+  } catch (failure) {
+    if(failure.confirmed)pendingOrder=undefined;
+    throw failure;
+  } finally {
+    saving=false;
+    showCart();
+  }
+});
 api('state').then(data=>{state=data;render();}).catch(()=>{});
 </script></html>`;
