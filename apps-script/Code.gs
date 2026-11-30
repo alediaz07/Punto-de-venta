@@ -71,6 +71,10 @@ function require_(condition,message) {
 function operate_(input,config,role) {
   const book = SpreadsheetApp.openById(config.SHEET_ID);
   const sheet = book.getSheetByName('Operaciones');
+  if (String(input.action).startsWith('admin.')) {
+    require_(role==='admin','Esta operación requiere acceso de administrador.');
+    return adminOperation_(input,book,sheet);
+  }
   const catalog = book.getSheetByName('Productos');
   const menu = catalog.getDataRange().getValues().slice(1).filter(r=>r[0]).map(
     ([id,category,name,price,variants,recipeId])=>({id:String(id),category,name,price,variants:variants?String(variants).split('|'):[],recipeId})
