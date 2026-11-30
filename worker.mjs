@@ -12,11 +12,11 @@ export default {
     const raw = await request.text();
     if (raw.length > 16000) return Response.json({error:'Solicitud demasiado grande'},{status:413});
     try {
-      const {action, pin, channel, table, items, method, tender, amount, id} = JSON.parse(raw);
+      const {action, pin, channel, table, items, method, tender, amount, id, kind, data} = JSON.parse(raw);
       const session = request.headers.get('Cookie')?.match(/(?:^|; )pk_session=([a-f0-9-]+)/)?.[1];
       const response = await fetch(env.APPS_SCRIPT_URL, {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({key:env.APPS_SCRIPT_KEY,session,action,pin,channel,table,items,method,tender,amount,id})
+        body:JSON.stringify({key:env.APPS_SCRIPT_KEY,session,action,pin,channel,table,items,method,tender,amount,id,kind,data})
       });
       const {token, ...result} = await response.json();
       if (action === 'logout') return Response.json({}, {headers:{'Set-Cookie':'pk_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'}});
