@@ -1,0 +1,10 @@
+import {mkdir, readFile, writeFile, copyFile} from 'node:fs/promises';
+import {menu} from './menu.mjs';
+await mkdir('dist/server',{recursive:true});
+await mkdir('dist/.openai',{recursive:true});
+const page = await readFile('page.mjs','utf8');
+const worker = await readFile('worker.mjs','utf8');
+await writeFile('dist/server/index.js',page.replace('export const page','const page')+'\n'+worker.replace("import { page } from './page.mjs';",''));
+await copyFile('.openai/hosting.json','dist/.openai/hosting.json');
+const rows=menu.map(p=>[p.id,p.category,p.name,p.price,p.variants.join('|'),p.recipeId]);
+await writeFile('apps-script/Catalog.gs','function catalogSeed() { return '+JSON.stringify(rows,null,2)+'; }\n');
